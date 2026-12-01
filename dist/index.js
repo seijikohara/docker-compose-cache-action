@@ -48,12 +48,14 @@ var __exportAll = (all, flags) => {
 	return flags & 2 ? target : Object.preventExtensions(target);
 };
 var __copyProps = (to, from, except, desc) => {
-	if (from && typeof from === "object" || typeof from === "function") for (var keys = __getOwnPropNames(from), i = 0, n = keys.length, key; i < n; i++) {
-		key = keys[i];
-		if (!__hasOwnProp.call(to, key) && key !== except) __defProp(to, key, {
-			get: ((k) => from[k]).bind(null, key),
-			enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable
-		});
+	if (from && typeof from === "object" || typeof from === "function") {
+		for (let key of __getOwnPropNames(from)) if (!__hasOwnProp.call(to, key) && key !== except) {
+			desc = __getOwnPropDesc(from, key);
+			__defProp(to, key, {
+				get: desc && desc.get && !desc.configurable ? desc.get : () => from[key],
+				enumerable: !desc || desc.enumerable
+			});
+		}
 	}
 	return to;
 };
@@ -20781,7 +20783,7 @@ function charFromCodepoint(c) {
 }
 function fromHexCode$1(c) {
 	if (c >= 48 && c <= 57) return c - 48;
-	return (c | 32) - 97 + 10;
+	return (c | 32) - 87;
 }
 function escapedHexLen$1(c) {
 	if (c === 120) return 2;
@@ -22580,7 +22582,7 @@ const range$1 = (a, b, str) => {
 	}
 	return result;
 };
-// node_modules/.pnpm/brace-expansion@5.0.13/node_modules/brace-expansion/dist/esm/index.js
+// node_modules/.pnpm/brace-expansion@5.1.0/node_modules/brace-expansion/dist/esm/index.js
 const escSlash = "\0SLASH" + Math.random().toFixed(16) + "\0";
 const escOpen = "\0OPEN" + Math.random().toFixed(16) + "\0";
 const escClose = "\0CLOSE" + Math.random().toFixed(16) + "\0";
@@ -34003,7 +34005,7 @@ var XmlNode = class {
 		return METADATA_SYMBOL$1;
 	}
 };
-// node_modules/.pnpm/xml-naming@0.3.0/node_modules/xml-naming/src/index.js
+// node_modules/.pnpm/xml-naming@0.3.1/node_modules/xml-naming/src/index.js
 /**
 * xml-naming
 * Validates XML Name productions as defined in the XML 1.0 and 1.1 specifications.
@@ -34017,6 +34019,7 @@ const nameStartChar10 = ":A-Za-z_À-ÖØ-öø-˿Ͱ-ͽͿ-҆҈-῿‌-‍⁰-↏�
 const nameChar10 = nameStartChar10 + "\\-\\.\\d" + "·" + "̀-ͯ" + "‿-⁀";
 const nameStartChar11 = ":A-Za-z_À-˿Ͱ-ͽͿ-҆҈-῿‌-‍⁰-↏Ⰰ-⿯、-퟿豈-﷏ﷰ-�𐀀-󯿿";
 const nameChar11 = nameStartChar11 + "\\-\\.\\d" + "·" + "̀-ͯ" + "҇" + "‿-⁀";
+const XML_WS = "\\x20\\x09\\x0D\\x0A";
 const buildRegexes = (startChar, char, flags = "") => {
 	const ncNamePat = `[${startChar.replace(":", "")}][${char.replace(":", "")}]*`;
 	return {
@@ -34024,7 +34027,7 @@ const buildRegexes = (startChar, char, flags = "") => {
 		ncName: new RegExp(`^${ncNamePat}$`, flags),
 		qName: new RegExp(`^${ncNamePat}(?::${ncNamePat})?$`, flags),
 		nmToken: new RegExp(`^[${char}]+$`, flags),
-		nmTokens: new RegExp(`^[${char}]+(?:\\s+[${char}]+)*$`, flags)
+		nmTokens: new RegExp(`^[${char}]+(?:[${XML_WS}]+[${char}]+)*$`, flags)
 	};
 };
 const regexes10 = buildRegexes(nameStartChar10, nameChar10);
@@ -34042,7 +34045,7 @@ const getRegexes = (xmlVersion = "1.0", asciiOnly = false) => {
 * @param {{ xmlVersion?: '1.0'|'1.1', asciiOnly?: boolean }} [opts]
 *   asciiOnly: skip unicode-aware matching, ASCII names only (default false).
 */
-const qName = (str, { xmlVersion = "1.0", asciiOnly = false } = {}) => getRegexes(xmlVersion, asciiOnly).qName.test(str);
+const qName = (str, { xmlVersion = "1.0", asciiOnly = false } = {}) => typeof str === "string" && getRegexes(xmlVersion, asciiOnly).qName.test(str);
 const PRODUCTIONS = [
 	"name",
 	"ncName",
@@ -34050,6 +34053,7 @@ const PRODUCTIONS = [
 	"nmToken",
 	"nmTokens"
 ];
+const MAX_CACHED_LENGTH = 256;
 /**
 * Returns a memoized boolean validator function for a single production,
 * with opts fixed at creation time.
@@ -34066,10 +34070,11 @@ const createValidator = (production, { xmlVersion = "1.0", asciiOnly = false, ma
 	const regex = getRegexes(xmlVersion, asciiOnly)[production];
 	let cache = /* @__PURE__ */ new Map();
 	const validator = (str) => {
+		if (typeof str !== "string") return false;
 		const cached = cache.get(str);
 		if (cached !== void 0) return cached;
 		const result = regex.test(str);
-		if (cache.size < maxCacheSize) cache.set(str, result);
+		if (cache.size < maxCacheSize && str.length <= MAX_CACHED_LENGTH) cache.set(str, result);
 		return result;
 	};
 	validator.reset = () => {
