@@ -957,7 +957,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-brace-expansion@5.1.0 — MIT
+brace-expansion@5.1.2 — MIT
 https://github.com/juliangruber/brace-expansion#readme
 
 MIT License
@@ -1194,7 +1194,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-js-yaml@5.5.0 — MIT
+js-yaml@5.5.1 — MIT
 https://github.com/nodeca/js-yaml#readme
 
 (The MIT License)
@@ -1421,7 +1421,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ================================================================================
-undici@6.29.1 — MIT
+undici@6.29.2 — MIT
 https://undici.nodejs.org
 
 MIT License
