@@ -1194,7 +1194,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-js-yaml@5.5.1 — MIT
+js-yaml@5.6.0 — MIT
 https://github.com/nodeca/js-yaml#readme
 
 (The MIT License)
