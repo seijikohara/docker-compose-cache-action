@@ -22696,13 +22696,13 @@ const range$1 = (a, b, str) => {
 	}
 	return result;
 };
-// node_modules/.pnpm/brace-expansion@5.1.4/node_modules/brace-expansion/dist/esm/index.js
-const escSlash = "\0SLASH" + Math.random().toFixed(16) + "\0";
-const escOpen = "\0OPEN" + Math.random().toFixed(16) + "\0";
-const escClose = "\0CLOSE" + Math.random().toFixed(16) + "\0";
-const escComma = "\0COMMA" + Math.random().toFixed(16) + "\0";
-const escPeriod = "\0PERIOD" + Math.random().toFixed(16) + "\0";
-const escRewrittenClose = "\0RCLOS" + Math.random().toFixed(16) + "\0";
+// node_modules/.pnpm/brace-expansion@5.1.6/node_modules/brace-expansion/dist/esm/index.js
+const escSlash = "\0SLASH" + Math.random().toFixed(16) + "";
+const escOpen = "\0OPEN" + Math.random().toFixed(16) + "";
+const escClose = "\0CLOSE" + Math.random().toFixed(16) + "";
+const escComma = "\0COMMA" + Math.random().toFixed(16) + "";
+const escPeriod = "\0PERIOD" + Math.random().toFixed(16) + "";
+const escRewrittenClose = "\0RCLOS" + Math.random().toFixed(16) + "";
 const escSlashPattern = new RegExp(escSlash, "g");
 const escOpenPattern = new RegExp(escOpen, "g");
 const escClosePattern = new RegExp(escClose, "g");
@@ -22733,6 +22733,9 @@ function unescapeBraces(str) {
 }
 function pushAll(target, items) {
 	for (let i = 0; i < items.length; i++) target.push(items[i]);
+}
+function unescapedLength(str, budget) {
+	return budget.escaped || budget.rewrote ? unescapeBraces(str).length : str.length;
 }
 function balancedWithBudget(str, masked, budget) {
 	if (budget.remaining < 0) return;
@@ -22777,16 +22780,53 @@ function commaSetFollows(str, budget) {
 	}
 	return false;
 }
-function hasTopLevelSeq(body) {
-	if (body.indexOf("..") === -1) return false;
-	let depth = 0;
+const numericSequencePattern = /^[-+]?\d+\.\.[-+]?\d+(?:\.\.[-+]?\d+)?$/;
+const alphaSequencePattern = /^[a-zA-Z]\.\.[a-zA-Z](?:\.\.[-+]?\d+)?$/;
+function scanLiteralBody(body, maxInnerDepth, budget) {
+	if (body.indexOf("..") === -1) return "none";
+	budget.remaining -= body.length;
+	if (budget.remaining < 0) return "none";
+	const frames = [];
+	let hasNested = false;
 	for (let i = 0; i < body.length; i++) {
 		const c = body.charCodeAt(i);
-		if (c === 123) depth++;
-		else if (c === 125) depth--;
-		else if (depth === 0 && c === 46 && body.charCodeAt(i + 1) === 46 && i + 2 < body.length && !body.startsWith(escRewrittenClose, i + 2)) return true;
+		if (c === 123) {
+			const top = frames[frames.length - 1];
+			if (top) top.hasChild = true;
+			frames.push({
+				start: i,
+				dollar: i > 0 && body.charCodeAt(i - 1) === 36,
+				hasChild: false,
+				hasSeqDots: false,
+				hasValid: false
+			});
+		} else if (c === 125) {
+			const frame = frames.pop();
+			/* c8 ignore start */
+			if (!frame) continue;
+			/* c8 ignore stop */
+			const frameDepth = frames.length + 1;
+			let expands = false;
+			if (!frame.dollar) {
+				if (frame.hasChild) expands = !frame.hasSeqDots && frame.hasValid;
+				else if (frame.hasSeqDots && frameDepth <= maxInnerDepth) {
+					const inner = body.slice(frame.start + 1, i);
+					expands = numericSequencePattern.test(inner) || alphaSequencePattern.test(inner);
+				}
+			}
+			if (expands) {
+				const parent = frames[frames.length - 1];
+				if (parent) parent.hasValid = true;
+				else hasNested = true;
+			}
+		} else if (c === 46 && body.charCodeAt(i + 1) === 46) {
+			const top = frames[frames.length - 1];
+			if (!top) {
+				if (i + 2 < body.length && !body.startsWith(escRewrittenClose, i + 2)) return "topLevelSeq";
+			} else if (body.charCodeAt(i + 2) !== 125 && !body.startsWith(escRewrittenClose, i + 2)) top.hasSeqDots = true;
+		}
 	}
-	return false;
+	return hasNested ? "nestedSeq" : "none";
 }
 function runsPast(str, budget) {
 	const limit = Math.min(str.length, budget.remaining + 1);
@@ -22856,7 +22896,8 @@ function expand(str, options = {}) {
 	const escaped = escapeBraces(str);
 	const budget = {
 		remaining: maxSteps,
-		rewrote: false
+		rewrote: false,
+		escaped: escaped !== str
 	};
 	const out = expand_(escaped, max, maxLength, maxDepth, 0, maxRewrites, budget, true);
 	if (escaped === str && !budget.rewrote) return out;
@@ -22874,23 +22915,32 @@ function lte(i, y) {
 function gte(i, y) {
 	return i >= y;
 }
-function combine(acc, pre, values, max, maxLength, dropEmpties, budget) {
+function combine(acc, accLengths, pre, values, max, maxLength, dropEmpties, budget, lengths = []) {
 	const out = [];
 	let length = 0;
 	let nonEmpty;
+	const measure = budget.escaped || budget.rewrote;
+	const preLength = unescapedLength(pre, budget);
+	const valueLengths = [];
+	const nonEmptyLengths = [];
 	outer: for (let a = 0; a < acc.length; a++) {
 		const prefix = acc[a] + pre;
+		const prefixLength = measure ? (accLengths[a] ?? acc[a].length) + preLength : prefix.length;
 		let vs = values;
+		let vLengths = valueLengths;
 		if (dropEmpties && !prefix) {
 			if (!nonEmpty) nonEmpty = values.filter((v) => v);
 			vs = nonEmpty;
+			vLengths = nonEmptyLengths;
 		}
 		for (let v = 0; v < vs.length; v++) {
 			if (out.length >= max) break outer;
-			const expansion = prefix + vs[v];
-			if (length + expansion.length > maxLength) break outer;
-			out.push(expansion);
-			length += expansion.length;
+			const value = vs[v];
+			const expansionLength = prefixLength + (measure ? vLengths[v] ??= unescapeBraces(value).length : value.length);
+			if (length + expansionLength > maxLength) break outer;
+			out.push(prefix + value);
+			if (measure) lengths.push(expansionLength);
+			length += expansionLength;
 		}
 	}
 	budget.remaining -= out.length;
@@ -22942,6 +22992,7 @@ function expand_(str, max, maxLength, maxDepth, depth, maxRewrites, budget, isTo
 	budget.remaining -= CALL_STEPS;
 	if (depth > maxDepth) return [str];
 	let acc = [""];
+	let accLengths = [];
 	let rewrites = 0;
 	let dropEmpties = false;
 	let firstGroup = true;
@@ -22953,26 +23004,30 @@ function expand_(str, max, maxLength, maxDepth, depth, maxRewrites, budget, isTo
 		const m = balancedWithBudget(str, masked, budget);
 		if (!m) {
 			const tail = pending + str;
-			return combine(acc, tail, [""], max, maxLength, dropEmpties, budget);
+			return combine(acc, accLengths, tail, [""], max, maxLength, dropEmpties, budget);
 		}
 		if (m.unmatched) masked = maskUnmatchedOpens(masked, budget);
 		const pre = pending + m.pre;
-		const literal = () => combine(acc, pre + "{" + m.body + "}" + m.post, [""], max, maxLength, dropEmpties, budget);
+		const literal = () => combine(acc, accLengths, pre + "{" + m.body + "}" + m.post, [""], max, maxLength, dropEmpties, budget);
 		if (/\$$/.test(m.pre)) {
 			pending = "";
-			acc = combine(acc, pre + "{" + m.body + "}", [""], max, maxLength, dropEmpties && !m.post.length, budget);
+			const lengths = [];
+			acc = combine(acc, accLengths, pre + "{" + m.body + "}", [""], max, maxLength, dropEmpties && !m.post.length, budget, lengths);
+			accLengths = lengths;
 			firstGroup = false;
 			if (!m.post.length) break;
 			str = m.post;
 			masked = masked.slice(m.end + 1);
 			continue;
 		}
-		const isNumericSequence = /^-?\d+\.\.-?\d+(?:\.\.-?\d+)?$/.test(m.body);
-		const isAlphaSequence = /^[a-zA-Z]\.\.[a-zA-Z](?:\.\.-?\d+)?$/.test(m.body);
+		const isNumericSequence = numericSequencePattern.test(m.body);
+		const isAlphaSequence = alphaSequencePattern.test(m.body);
 		const isSequence = isNumericSequence || isAlphaSequence;
 		const isOptions = m.body.indexOf(",") >= 0;
 		if (!isSequence && !isOptions) {
-			if (m.post.length && !hasTopLevelSeq(m.body)) {
+			const bodyInfo = scanLiteralBody(m.body, maxDepth - depth, budget);
+			if (budget.remaining < 0) return literal();
+			if (m.post.length && bodyInfo !== "topLevelSeq") {
 				if (!noCommaSet && rewrites < maxRewrites) {
 					if (commaSetFollows(m.post, budget)) {
 						rewrites++;
@@ -22998,6 +23053,21 @@ function expand_(str, max, maxLength, maxDepth, depth, maxRewrites, budget, isTo
 					noRunsPast = true;
 				}
 			}
+			if (bodyInfo === "nestedSeq") {
+				const inner = expand_(m.body, max, maxLength, maxDepth, depth + 1, maxRewrites, budget, false);
+				if (budget.remaining < 0) return literal();
+				pending = "";
+				firstGroup = false;
+				const lengths = [];
+				const next = combine(acc, accLengths, pre, inner.map(embrace), max, maxLength, dropEmpties && !m.post.length, budget, lengths);
+				if (budget.remaining < 0) return literal();
+				acc = next;
+				accLengths = lengths;
+				if (!m.post.length) break;
+				str = m.post;
+				masked = masked.slice(m.end + 1);
+				continue;
+			}
 			firstGroup = false;
 			pending = pre + "{" + m.body + "}";
 			str = m.post;
@@ -23021,9 +23091,11 @@ function expand_(str, max, maxLength, maxDepth, depth, maxRewrites, budget, isTo
 				if (budget.remaining < 0) return literal();
 				/* c8 ignore start */
 				if (n.length === 1) {
-					const next = combine(acc, pre + n[0], [""], max, maxLength, dropEmpties && !m.post.length, budget);
+					const lengths = [];
+					const next = combine(acc, accLengths, pre + n[0], [""], max, maxLength, dropEmpties && !m.post.length, budget, lengths);
 					if (budget.remaining < 0) return literal();
 					acc = next;
+					accLengths = lengths;
 					if (!m.post.length) break;
 					str = m.post;
 					masked = masked.slice(m.end + 1);
@@ -23041,15 +23113,18 @@ function expand_(str, max, maxLength, maxDepth, depth, maxRewrites, budget, isTo
 				for (let k = 0; k < expanded.length; k++) {
 					const v = expanded[k];
 					if (dropsEmpties && !v) continue;
-					if (values.length >= max || valuesLength + v.length > maxLength) break outer;
+					const vLength = unescapedLength(v, budget);
+					if (values.length >= max || valuesLength + vLength > maxLength) break outer;
 					values.push(v);
-					valuesLength += v.length;
+					valuesLength += vLength;
 				}
 			}
 		}
-		const next = combine(acc, pre, values, max, maxLength, dropEmpties && !m.post.length, budget);
+		const lengths = [];
+		const next = combine(acc, accLengths, pre, values, max, maxLength, dropEmpties && !m.post.length, budget, lengths);
 		if (budget.remaining < 0) return literal();
 		acc = next;
+		accLengths = lengths;
 		if (!m.post.length) break;
 		str = m.post;
 		masked = masked.slice(m.end + 1);
@@ -33205,7 +33280,7 @@ const criticalProperties = [
 	"constructor",
 	"prototype"
 ];
-// node_modules/.pnpm/fast-xml-parser@5.12.1/node_modules/fast-xml-parser/src/validator.js
+// node_modules/.pnpm/fast-xml-parser@5.12.2/node_modules/fast-xml-parser/src/validator.js
 const defaultOptions$2 = {
 	allowBooleanAttributes: false,
 	unpairedTags: []
@@ -34035,7 +34110,7 @@ var EntityDecoder = class {
 		return this._applyNCRAction(effective, token, cp);
 	}
 };
-// node_modules/.pnpm/fast-xml-parser@5.12.1/node_modules/fast-xml-parser/src/xmlparser/OptionsBuilder.js
+// node_modules/.pnpm/fast-xml-parser@5.12.2/node_modules/fast-xml-parser/src/xmlparser/OptionsBuilder.js
 const defaultOnDangerousProperty = (name) => {
 	if (DANGEROUS_PROPERTY_NAMES.includes(name)) return "__" + name;
 	return name;
@@ -34161,7 +34236,7 @@ const buildOptions = function(options) {
 	});
 	return built;
 };
-// node_modules/.pnpm/fast-xml-parser@5.12.1/node_modules/fast-xml-parser/src/xmlparser/xmlNode.js
+// node_modules/.pnpm/fast-xml-parser@5.12.2/node_modules/fast-xml-parser/src/xmlparser/xmlNode.js
 let METADATA_SYMBOL$1;
 if (typeof Symbol !== "function") METADATA_SYMBOL$1 = "@@xmlMetadata";
 else METADATA_SYMBOL$1 = Symbol("XML Node Metadata");
@@ -34273,7 +34348,7 @@ const createValidator = (production, { xmlVersion = "1.0", asciiOnly = false, ma
 	};
 	return validator;
 };
-// node_modules/.pnpm/fast-xml-parser@5.12.1/node_modules/fast-xml-parser/src/xmlparser/DocTypeReader.js
+// node_modules/.pnpm/fast-xml-parser@5.12.2/node_modules/fast-xml-parser/src/xmlparser/DocTypeReader.js
 var DocTypeReader = class {
 	constructor(options, xmlVersion) {
 		this.suppressValidationErr = !options;
@@ -34808,7 +34883,7 @@ function handleInfinity(str, num, options) {
 		default: return str;
 	}
 }
-// node_modules/.pnpm/fast-xml-parser@5.12.1/node_modules/fast-xml-parser/src/ignoreAttributes.js
+// node_modules/.pnpm/fast-xml-parser@5.12.2/node_modules/fast-xml-parser/src/ignoreAttributes.js
 function getIgnoreAttributesFn$1(ignoreAttributes) {
 	if (typeof ignoreAttributes === "function") return ignoreAttributes;
 	if (Array.isArray(ignoreAttributes)) return (attrName) => {
@@ -35661,7 +35736,7 @@ var Matcher = class {
 		return this._view;
 	}
 };
-// node_modules/.pnpm/is-unsafe@2.0.3/node_modules/is-unsafe/src/contexts/html.js
+// node_modules/.pnpm/is-unsafe@2.0.4/node_modules/is-unsafe/src/contexts/html.js
 /**
 * HTML context patterns.
 *
@@ -35710,7 +35785,7 @@ const HTML_PATTERNS = [
 	{
 		id: "html-inline-event-handler",
 		description: "Inline event handler attributes: onclick=, onerror=, onload=, etc.",
-		pattern: /\bon\w{1,30}\s*=/i
+		pattern: /(?:^|[\s"'/<]|&(?:quot|apos|sol);?)on\w{1,30}\s*=/i
 	},
 	{
 		id: "html-entity-obfuscated-script",
@@ -35758,7 +35833,7 @@ const HTML_PATTERNS = [
 		pattern: /<form[\s>/]/i
 	}
 ];
-// node_modules/.pnpm/is-unsafe@2.0.3/node_modules/is-unsafe/src/contexts/xml.js
+// node_modules/.pnpm/is-unsafe@2.0.4/node_modules/is-unsafe/src/contexts/xml.js
 /**
 * XML context patterns.
 *
@@ -35832,7 +35907,7 @@ const XML_PATTERNS = [
 		pattern: /\?>/
 	}
 ];
-// node_modules/.pnpm/is-unsafe@2.0.3/node_modules/is-unsafe/src/contexts/svg.js
+// node_modules/.pnpm/is-unsafe@2.0.4/node_modules/is-unsafe/src/contexts/svg.js
 /**
 * SVG context patterns.
 *
@@ -35886,12 +35961,12 @@ const SVG_PATTERNS = [
 	{
 		id: "svg-event-handler",
 		description: "SVG-specific event handler attributes: onload=, onerror=, onactivate=, etc.",
-		pattern: /\bon(?:load|error|activate|begin|end|repeat|focus|blur|click|mouse\w{1,20}|key\w{1,20})\s*=/i
+		pattern: /(?:^|[\s"'/<]|&(?:quot|apos|sol);?)on(?:load|error|activate|begin|end|repeat|focus|blur|click|mouse\w{1,20}|key\w{1,20})\s*=/i
 	},
 	{
 		id: "svg-handler-generic",
 		description: "Generic on* handler catch-all for SVG attributes",
-		pattern: /\bon\w{1,30}\s*=/i
+		pattern: /(?:^|[\s"'/<]|&(?:quot|apos|sol);?)on\w{1,30}\s*=/i
 	},
 	{
 		id: "svg-filter-feimage",
@@ -35909,7 +35984,7 @@ const SVG_PATTERNS = [
 		pattern: /style\s*=[\s\S]{0,60}javascript\s*:/i
 	}
 ];
-// node_modules/.pnpm/is-unsafe@2.0.3/node_modules/is-unsafe/src/contexts/sql.js
+// node_modules/.pnpm/is-unsafe@2.0.4/node_modules/is-unsafe/src/contexts/sql.js
 /**
 * SQL context patterns — high-precision rules only.
 *
@@ -36000,7 +36075,7 @@ const SQL_PATTERNS = [
 		pattern: /\bINFORMATION_SCHEMA\b/i
 	}
 ];
-// node_modules/.pnpm/is-unsafe@2.0.3/node_modules/is-unsafe/src/contexts/shell.js
+// node_modules/.pnpm/is-unsafe@2.0.4/node_modules/is-unsafe/src/contexts/shell.js
 /**
 * SHELL context patterns.
 *
@@ -36100,7 +36175,7 @@ const SHELL_PATTERNS = [
 		pattern: /\b(?:curl|wget)\s+(?:https?:\/\/|ftp:\/\/|-)/i
 	}
 ];
-// node_modules/.pnpm/is-unsafe@2.0.3/node_modules/is-unsafe/src/contexts/redos.js
+// node_modules/.pnpm/is-unsafe@2.0.4/node_modules/is-unsafe/src/contexts/redos.js
 /**
 * REDOS context patterns.
 *
@@ -36154,7 +36229,7 @@ const REDOS_PATTERNS = [
 		pattern: /\([^)]{0,200}(?:\|[^|)]{0,50}){9,}\)/
 	}
 ];
-// node_modules/.pnpm/is-unsafe@2.0.3/node_modules/is-unsafe/src/contexts/nosql.js
+// node_modules/.pnpm/is-unsafe@2.0.4/node_modules/is-unsafe/src/contexts/nosql.js
 const sep = "[\"'\\s]*:";
 const NOSQL_PATTERNS = [
 	{
@@ -36238,7 +36313,7 @@ const NOSQL_PATTERNS = [
 		pattern: /\[["']__proto__["']\]/
 	}
 ];
-// node_modules/.pnpm/is-unsafe@2.0.3/node_modules/is-unsafe/src/contexts/log.js
+// node_modules/.pnpm/is-unsafe@2.0.4/node_modules/is-unsafe/src/contexts/log.js
 /**
 * LOG context patterns.
 *
@@ -36321,7 +36396,7 @@ const LOG_PATTERNS = [
 		pattern: /\x1b\[/
 	}
 ];
-// node_modules/.pnpm/is-unsafe@2.0.3/node_modules/is-unsafe/src/contexts/sql-strict.js
+// node_modules/.pnpm/is-unsafe@2.0.4/node_modules/is-unsafe/src/contexts/sql-strict.js
 /**
 * SQL-STRICT context patterns.
 *
@@ -36362,7 +36437,7 @@ const SQL_STRICT_EXTRA = [
 	}
 ];
 const SQL_STRICT_PATTERNS = [...SQL_PATTERNS, ...SQL_STRICT_EXTRA];
-// node_modules/.pnpm/is-unsafe@2.0.3/node_modules/is-unsafe/src/util/decode-entities.js
+// node_modules/.pnpm/is-unsafe@2.0.4/node_modules/is-unsafe/src/util/decode-entities.js
 /**
 * Decode the HTML character references that matter for markup-context
 * detection.
@@ -36405,7 +36480,7 @@ function decodeEntities(input) {
 		return String.fromCodePoint(cp);
 	});
 }
-// node_modules/.pnpm/is-unsafe@2.0.3/node_modules/is-unsafe/src/index.js
+// node_modules/.pnpm/is-unsafe@2.0.4/node_modules/is-unsafe/src/index.js
 HTML_PATTERNS.label = "HTML";
 XML_PATTERNS.label = "XML";
 SVG_PATTERNS.label = "SVG";
@@ -36539,7 +36614,7 @@ function isUnsafe(value, context) {
 	for (const list of lists) if (matchList(value, list) !== null) return true;
 	return false;
 }
-// node_modules/.pnpm/fast-xml-parser@5.12.1/node_modules/fast-xml-parser/src/xmlparser/OrderedObjParser.js
+// node_modules/.pnpm/fast-xml-parser@5.12.2/node_modules/fast-xml-parser/src/xmlparser/OrderedObjParser.js
 /**
 * Extract raw attributes (without prefix) from prefixed attribute map
 * @param {object} prefixedAttrs - Attributes with prefix from buildAttributesMap
@@ -37094,7 +37169,7 @@ function sanitizeName(name, options) {
 	else if (DANGEROUS_PROPERTY_NAMES.includes(name)) return options.onDangerousProperty(name);
 	return name;
 }
-// node_modules/.pnpm/fast-xml-parser@5.12.1/node_modules/fast-xml-parser/src/xmlparser/node2json.js
+// node_modules/.pnpm/fast-xml-parser@5.12.2/node_modules/fast-xml-parser/src/xmlparser/node2json.js
 const METADATA_SYMBOL = XmlNode.getMetaDataSymbol();
 /**
 * Helper function to strip attribute prefix from attribute map
@@ -37196,7 +37271,7 @@ function isLeafTag(obj, options) {
 	if (propCount === 1 && (obj[textNodeName] || typeof obj[textNodeName] === "boolean" || obj[textNodeName] === 0)) return true;
 	return false;
 }
-// node_modules/.pnpm/fast-xml-parser@5.12.1/node_modules/fast-xml-parser/src/xmlparser/XMLParser.js
+// node_modules/.pnpm/fast-xml-parser@5.12.2/node_modules/fast-xml-parser/src/xmlparser/XMLParser.js
 var XMLParser = class {
 	constructor(options) {
 		this.externalEntities = {};
@@ -37247,7 +37322,7 @@ var XMLParser = class {
 		return XmlNode.getMetaDataSymbol();
 	}
 };
-// node_modules/.pnpm/fast-xml-builder@1.3.2/node_modules/fast-xml-builder/src/util.js
+// node_modules/.pnpm/fast-xml-builder@1.3.4/node_modules/fast-xml-builder/src/util.js
 function valToStr(val) {
 	return typeof val === "number" && Object.is(val, -0) ? "-0" : String(val);
 }
@@ -37284,7 +37359,7 @@ function resolveName(name, isAttribute, options, matcher, validator) {
 	if (typeof result !== "string" || !validator(result)) throw new Error(`sanitizeName returned an invalid XML name for "${bare}"`);
 	return isPI ? "?" + result : result;
 }
-// node_modules/.pnpm/fast-xml-builder@1.3.2/node_modules/fast-xml-builder/src/orderedJs2Xml.js
+// node_modules/.pnpm/fast-xml-builder@1.3.4/node_modules/fast-xml-builder/src/orderedJs2Xml.js
 const EOL = "\n";
 /**
 * Detect XML version from the first element of the ordered array input.
@@ -37429,8 +37504,10 @@ function getRawContent(arr, options, depth = 0) {
 	for (let i = 0; i < arr.length; i++) {
 		const item = arr[i];
 		const tagName = propName(item);
-		if (tagName === options.textNodeName) content += valToStr(item[tagName]);
-		else if (tagName === options.cdataPropName) content += item[tagName][0][options.textNodeName];
+		if (tagName === options.textNodeName) {
+			if (item[tagName] === void 0 || item[tagName] === null) continue;
+			content += valToStr(item[tagName]);
+		} else if (tagName === options.cdataPropName) content += item[tagName][0][options.textNodeName];
 		else if (tagName === options.commentPropName) content += item[tagName][0][options.textNodeName];
 		else if (tagName && tagName[0] === "?") continue;
 		else if (tagName) {
@@ -37496,7 +37573,7 @@ function replaceEntitiesValue(textValue, options) {
 	}
 	return textValue;
 }
-// node_modules/.pnpm/fast-xml-builder@1.3.2/node_modules/fast-xml-builder/src/ignoreAttributes.js
+// node_modules/.pnpm/fast-xml-builder@1.3.4/node_modules/fast-xml-builder/src/ignoreAttributes.js
 function getIgnoreAttributesFn(ignoreAttributes) {
 	if (typeof ignoreAttributes === "function") return ignoreAttributes;
 	if (Array.isArray(ignoreAttributes)) return (attrName) => {
@@ -37507,7 +37584,7 @@ function getIgnoreAttributesFn(ignoreAttributes) {
 	};
 	return () => false;
 }
-// node_modules/.pnpm/fast-xml-builder@1.3.2/node_modules/fast-xml-builder/src/fxb.js
+// node_modules/.pnpm/fast-xml-builder@1.3.4/node_modules/fast-xml-builder/src/fxb.js
 const defaultOptions = {
 	attributeNamePrefix: "@_",
 	attributesGroupName: false,
@@ -37596,7 +37673,7 @@ function Builder(options) {
 * Returns '1.0' if no declaration is found.
 */
 function detectXmlVersionFromObj(jObj, options) {
-	const decl = jObj["?xml"];
+	const decl = jObj && jObj["?xml"];
 	if (decl && typeof decl === "object") {
 		if (options.attributesGroupName && decl[options.attributesGroupName]) {
 			const v = decl[options.attributesGroupName][options.attributeNamePrefix + "version"];
@@ -37610,7 +37687,7 @@ function detectXmlVersionFromObj(jObj, options) {
 Builder.prototype.build = function(jObj) {
 	if (this.options.preserveOrder) return toXml(jObj, this.options);
 	else {
-		if (Array.isArray(jObj) && this.options.arrayNodeName && this.options.arrayNodeName.length > 1) jObj = { [this.options.arrayNodeName]: jObj };
+		if (Array.isArray(jObj) && this.options.arrayNodeName) jObj = { [this.options.arrayNodeName]: jObj };
 		const matcher = new Matcher();
 		const xmlVersion = detectXmlVersionFromObj(jObj, this.options);
 		const qNameValidator = createValidator("qName", { xmlVersion });
@@ -37625,7 +37702,9 @@ Builder.prototype.j2x = function(jObj, level, matcher, qNameValidator) {
 	const isCurrentStopNode = this.checkStopNode(matcher);
 	for (let key in jObj) {
 		if (!Object.prototype.hasOwnProperty.call(jObj, key)) continue;
-		const resolvedKey = key === this.options.textNodeName || key === this.options.cdataPropName || key === this.options.commentPropName || this.options.attributesGroupName && key === this.options.attributesGroupName || this.isAttribute(key) ? key : resolveName(key, false, this.options, matcher, qNameValidator);
+		const value = jObj[key];
+		const canBeAttribute = value === null || typeof value !== "object";
+		const resolvedKey = key === this.options.textNodeName || key === this.options.cdataPropName || key === this.options.commentPropName || this.options.attributesGroupName && key === this.options.attributesGroupName || canBeAttribute && this.isAttribute(key) ? key : resolveName(key, false, this.options, matcher, qNameValidator);
 		if (typeof jObj[key] === "undefined") {
 			if (this.isAttribute(key)) val += "";
 		} else if (jObj[key] === null) {
@@ -37661,9 +37740,10 @@ Builder.prototype.j2x = function(jObj, level, matcher, qNameValidator) {
 			for (let j = 0; j < arrLen; j++) {
 				const item = jObj[key][j];
 				if (typeof item === "undefined") {} else if (item === null) {
-					if (resolvedKey[0] === "?") val += this.indentate(level) + "<" + resolvedKey + "?" + this.tagEndChar;
-					else val += this.indentate(level) + "<" + resolvedKey + "/" + this.tagEndChar;
-				} else if (typeof item === "object") {
+					const nullTag = this.indentate(level) + "<" + resolvedKey + (resolvedKey[0] === "?" ? "?" : "/") + this.tagEndChar;
+					if (this.options.oneListGroup) val += nullTag;
+					else listTagVal += nullTag;
+				} else if (typeof item === "object" && !(item instanceof Date)) {
 					if (this.options.oneListGroup) {
 						matcher.push(resolvedKey);
 						const result = this.j2x(item, level + 1, matcher, qNameValidator);
@@ -37693,8 +37773,10 @@ Builder.prototype.j2x = function(jObj, level, matcher, qNameValidator) {
 			const Ks = Object.keys(jObj[key]);
 			const L = Ks.length;
 			for (let j = 0; j < L; j++) {
+				const attrValue = jObj[key][Ks[j]];
+				if (attrValue == null) continue;
 				const resolvedAttr = resolveName(Ks[j], true, this.options, matcher, qNameValidator);
-				attrStr += this.buildAttrPairStr(resolvedAttr, valToStr(jObj[key][Ks[j]]), isCurrentStopNode);
+				attrStr += this.buildAttrPairStr(resolvedAttr, valToStr(attrValue), isCurrentStopNode);
 			}
 		} else val += this.processTextOrObjNode(jObj[key], resolvedKey, level, matcher, qNameValidator);
 	}
@@ -37752,13 +37834,21 @@ Builder.prototype.buildRawContent = function(obj, depth = 0) {
 	if (this.options.maxNestedTags && depth >= this.options.maxNestedTags) throw new Error("Maximum nested tags exceeded");
 	if (typeof obj === "string") return obj;
 	if (typeof obj !== "object" || obj === null) return String(obj);
-	if (obj[this.options.textNodeName] !== void 0) return obj[this.options.textNodeName];
+	if (obj[this.options.textNodeName] !== void 0) {
+		const text = obj[this.options.textNodeName];
+		return text === null ? "" : valToStr(text);
+	}
 	let content = "";
 	for (let key in obj) {
 		if (!Object.prototype.hasOwnProperty.call(obj, key)) continue;
 		if (this.isAttribute(key)) continue;
 		if (this.options.attributesGroupName && key === this.options.attributesGroupName) continue;
 		const value = obj[key];
+		if (value === void 0) continue;
+		if (value === null && key !== this.options.textNodeName) {
+			content += `<${key}/>`;
+			continue;
+		}
 		if (key === this.options.textNodeName) content += value;
 		else if (Array.isArray(value)) {
 			for (let item of value) if (typeof item === "string" || typeof item === "number") content += `<${key}>${item}</${key}>`;
@@ -37860,9 +37950,9 @@ function isAttribute(name) {
 	if (name.startsWith(this.options.attributeNamePrefix) && name !== this.options.textNodeName) return name.substr(this.attrPrefixLen);
 	else return false;
 }
-// node_modules/.pnpm/fast-xml-parser@5.12.1/node_modules/fast-xml-parser/src/xmlbuilder/json2xml.js
+// node_modules/.pnpm/fast-xml-parser@5.12.2/node_modules/fast-xml-parser/src/xmlbuilder/json2xml.js
 var json2xml_default = Builder;
-// node_modules/.pnpm/fast-xml-parser@5.12.1/node_modules/fast-xml-parser/src/fxp.js
+// node_modules/.pnpm/fast-xml-parser@5.12.2/node_modules/fast-xml-parser/src/fxp.js
 const XMLValidator = { validate };
 // node_modules/.pnpm/@azure+core-xml@1.6.1/node_modules/@azure/core-xml/dist/esm/xml.js
 function getCommonOptions(options) {
